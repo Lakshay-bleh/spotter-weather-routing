@@ -1,0 +1,5 @@
+# Copyright (c) 2026 Lakshay Jain. Evaluation use only. See LICENSE.
+import os
+from django.core.wsgi import get_wsgi_application
+os.environ.setdefault("DJANGO_SETTINGS_MODULE","weatherroute.settings")
+application = get_wsgi_application()
