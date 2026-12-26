@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Lakshay Jain. Evaluation use only. See LICENSE.
 import React, { useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
-import 'leaflet.heat'
 import { plan as planApi } from './api.js'
 
 const RISK_COLOR = {
@@ -44,6 +43,8 @@ export default function App() {
     const map = L.map('map', { zoomControl: true }).setView([39.5, -98.35], 4)
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
       { attribution: '© OpenStreetMap', maxZoom: 18 }).addTo(map)
+    const heat = map.createPane('heat')
+    Object.assign(heat.style, { zIndex: 350, opacity: 0.5, filter: 'blur(9px)', pointerEvents: 'none' })
     mapRef.current = map
     return () => map.remove()
   }, [])
@@ -94,13 +95,14 @@ export default function App() {
   // Heatmap slider: every hour is already in the plan, so just redraw.
   useEffect(() => {
     if (!showHeat || !result) return
-    const pts = result.heat.map((p) => [p.lat, p.lng, Math.max((p.ranks[hour] ?? 0) / 4, 0.15)])
-    const layer = layersRef.current.heat
-    if (layer) layer.setLatLngs(pts)
-    else layersRef.current.heat = L.heatLayer(pts, {
-      radius: 32, blur: 22, max: 1.0,
-      gradient: { 0.0: '#16a34a', 0.25: '#eab308', 0.5: '#f97316', 0.75: '#dc2626', 1.0: '#7f1d1d' },
-    }).addTo(mapRef.current)
+    // A density heatmap adds up nearby points, so calm weather would look red.
+    // Blurred discs in the risk colour keep the colour true; worst risk on top.
+    layersRef.current.heat?.remove()
+    const pts = result.heat.map((p) => ({ ...p, rank: p.ranks[hour] ?? 0 })).sort((x, y) => x.rank - y.rank)
+    layersRef.current.heat = L.layerGroup(pts.map((p) => L.circleMarker([p.lat, p.lng], {
+      pane: 'heat', radius: 24, stroke: false, interactive: false,
+      fillColor: Object.values(RISK_COLOR)[p.rank], fillOpacity: 1,
+    }))).addTo(mapRef.current)
   }, [hour, showHeat, result])
   const heatWhen = result ? localPlus(result.departure, hour) : ''
 
