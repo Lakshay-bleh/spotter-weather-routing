@@ -56,10 +56,3 @@ The live copy runs on Vercel (`backend/vercel.json`, `frontend/vercel.json`). El
 | `backend/api/planner.py` | checkpoints, ETA, per-route summary, recommendation |
 | `backend/api/views.py` | `/api/plan`, `/api/heatmap`, `/api/geocode` |
 | `frontend/src/App.jsx` | map, route cards, checkpoints, heatmap slider |
-
-## Walkthrough (Loom, for Lakshay to record)
-Demo Denver→Salt Lake City (heavy load, winter): show the 3 routes, click
-checkpoints (ETA + wind/snow + risk), the recommended-route logic, then the
-0–48 h heatmap slider. Then a 2-min code tour: `risk.py` (ladders + load rules),
-`planner.py` (ETA sampling + recommendation), `services.py` (one batched weather
-call), `App.jsx` (Leaflet + heatmap).
