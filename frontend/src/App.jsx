@@ -2,12 +2,19 @@
 import React, { useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
 import 'leaflet.heat'
-import { plan as planApi, heatmap as heatmapApi } from './api.js'
+import { plan as planApi } from './api.js'
 
 const RISK_COLOR = {
   Low: '#16a34a', Moderate: '#eab308', High: '#f97316', Severe: '#dc2626', 'No Travel': '#7f1d1d',
 }
 const ROUTE_COLORS = ['#064A56', '#9333ea', '#0ea5e9']
+
+// 'YYYY-MM-DDTHH:00' in wall-clock time, `hours` after `from`.
+function localPlus(from, hours) {
+  const d = new Date(from); d.setHours(d.getHours() + hours, 0, 0, 0)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:00`
+}
 
 function Bar({ s }) {
   const total = Math.max(s.low_miles + s.moderate_miles + s.high_miles + s.severe_miles, 1)
@@ -23,14 +30,13 @@ export default function App() {
   const layersRef = useRef({ routes: [], checkpoints: [], heat: null })
   const [form, setForm] = useState({
     origin: 'Denver, CO', destination: 'Salt Lake City, UT',
-    departure: '2026-12-26T06:00', load_lb: 42000, spacing_miles: 25,
+    departure: localPlus(new Date(), 1), load_lb: 42000, spacing_miles: 25,
   })
   const [result, setResult] = useState(null)
   const [active, setActive] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [hour, setHour] = useState(0)
-  const [heatWhen, setHeatWhen] = useState('')
   const [showHeat, setShowHeat] = useState(false)
 
   // Init map once.
@@ -85,23 +91,18 @@ export default function App() {
     } catch (err) { setError(err.message) } finally { setLoading(false) }
   }
 
-  // Heatmap slider -> fetch + draw (debounced).
+  // Heatmap slider: every hour is already in the plan, so just redraw.
   useEffect(() => {
     if (!showHeat || !result) return
-    const id = setTimeout(async () => {
-      try {
-        const d = await heatmapApi({ origin: form.origin, destination: form.destination, departure: form.departure, hour_offset: Number(hour) })
-        setHeatWhen(d.when.replace('T', ' '))
-        if (layersRef.current.heat) layersRef.current.heat.remove()
-        const pts = d.points.map((p) => [p.lat, p.lng, Math.max(p.weight, 0.15)])
-        layersRef.current.heat = L.heatLayer(pts, {
-          radius: 32, blur: 22, max: 1.0,
-          gradient: { 0.0: '#16a34a', 0.25: '#eab308', 0.5: '#f97316', 0.75: '#dc2626', 1.0: '#7f1d1d' },
-        }).addTo(mapRef.current)
-      } catch (err) { setError(err.message) }
-    }, 250)
-    return () => clearTimeout(id)
+    const pts = result.heat.map((p) => [p.lat, p.lng, Math.max((p.ranks[hour] ?? 0) / 4, 0.15)])
+    const layer = layersRef.current.heat
+    if (layer) layer.setLatLngs(pts)
+    else layersRef.current.heat = L.heatLayer(pts, {
+      radius: 32, blur: 22, max: 1.0,
+      gradient: { 0.0: '#16a34a', 0.25: '#eab308', 0.5: '#f97316', 0.75: '#dc2626', 1.0: '#7f1d1d' },
+    }).addTo(mapRef.current)
   }, [hour, showHeat, result])
+  const heatWhen = result ? localPlus(result.departure, hour) : ''
 
   function toggleHeat() {
     const next = !showHeat; setShowHeat(next)
@@ -131,7 +132,7 @@ export default function App() {
         {result && result.routes.map((r, i) => (
           <div key={i} className={'card' + (r.recommended ? ' rec' : '') + (active === i ? ' active' : '')}
                onClick={() => { setActive(i); drawRoutes(result, i) }}>
-            <h3>Route {i + 1}
+            <h3>Route {i + 1}{r.via && ` via ${r.via}`}
               {r.recommended && <span className="badge">Recommended</span>}
               {r.summary.no_travel && <span className="badge no">No-Travel segment</span>}
             </h3>
@@ -145,8 +146,8 @@ export default function App() {
           <div className="heat">
             <div className="t">Weather heatmap <button style={{ width: 'auto', padding: '4px 10px', margin: '0 0 0 8px', fontSize: 12 }} onClick={toggleHeat}>{showHeat ? 'Hide' : 'Show'}</button></div>
             {showHeat && <>
-              <label>Forecast time: +{hour} h {heatWhen && `(${heatWhen})`}</label>
-              <input className="slider" type="range" min="0" max="48" value={hour} onChange={(e) => setHour(e.target.value)} />
+              <label>Forecast time: +{hour} h {heatWhen && `(${heatWhen.replace('T', ' ')})`}</label>
+              <input className="slider" type="range" min="0" max="48" value={hour} onChange={(e) => setHour(Number(e.target.value))} />
               <div className="when">Slide 0–48 h to see the storm move along the corridor.</div>
             </>}
           </div>

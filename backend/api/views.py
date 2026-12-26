@@ -57,7 +57,7 @@ def plan_view(request):
 
     try:
         result = planner.plan((origin["lat"], origin["lng"]), (dest["lat"], dest["lng"]),
-                              departure, load, spacing)
+                              departure, load, spacing, origin.get("timezone"))
     except services.UpstreamError as e:
         return Response({"error": str(e)}, status=502)
     result["origin"], result["destination"] = origin, dest
@@ -79,6 +79,6 @@ def heatmap_view(request):
         return Response({"error": f"bad input: {e}"}, status=400)
     try:
         return Response(planner.heatmap((origin["lat"], origin["lng"]),
-                                        (dest["lat"], dest["lng"]), departure, hour))
+                                        (dest["lat"], dest["lng"]), departure, hour, timezone=origin.get("timezone")))
     except services.UpstreamError as e:
         return Response({"error": str(e)}, status=502)

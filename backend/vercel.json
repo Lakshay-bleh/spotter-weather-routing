@@ -1,0 +1,4 @@
+{
+  "builds": [{ "src": "serverless/index.py", "use": "@vercel/python", "config": { "maxLambdaSize": "30mb" } }],
+  "routes": [{ "src": "/(.*)", "dest": "serverless/index.py" }]
+}

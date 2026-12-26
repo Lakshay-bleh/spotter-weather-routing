@@ -7,7 +7,7 @@ from unittest import mock
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from api import planner
+from api import planner, services
 from api.risk import Weather, checkpoint_risk
 
 
@@ -83,3 +83,36 @@ class PlanApiTests(TestCase):
         self.assertTrue(body["routes"][0]["recommended"])
         self.assertGreater(len(body["routes"][0]["checkpoints"]), 1)
         self.assertEqual(body["routes"][0]["summary"]["severe_miles"], 0.0)
+
+
+class RoutesTests(TestCase):
+    def setUp(self):
+        services._routes.cache_clear()
+
+    def _rt(self, hours, lng):
+        return {"distance_miles": hours * 60, "duration_hours": hours, "via": None,
+                "geometry": [[lng + i / 1000, 35 + i / 10] for i in range(40)]}
+
+    def test_fills_up_to_three_distinct_routes(self):
+        hubs = [("Same Road", 36.0, -99.0), ("Too Slow", 36.0, -98.0), ("A", 36.0, -97.0), ("B", 36.0, -96.0)]
+        by_hub = {-99.0: self._rt(11, -100), -98.0: self._rt(30, -98), -97.0: self._rt(12, -97), -96.0: self._rt(13, -96)}
+        def osrm(points, alternatives=0, timeout=None):
+            return [self._rt(10, -100)] if len(points) == 2 else [by_hub[points[1][1]]]
+        with mock.patch("api.services._osrm", side_effect=osrm), \
+             mock.patch("api.services._hubs_by_detour", return_value=hubs):
+            got = services.routes((35, -100), (39, -100))
+        self.assertEqual([r["via"] for r in got], [None, "A", "B"])
+
+
+class TimeTests(TestCase):
+    def test_departure_is_local_to_origin(self):
+        six_am = datetime(2026, 12, 26, 6)
+        self.assertEqual(services.to_utc(six_am, "America/Denver", -105), datetime(2026, 12, 26, 13))
+        self.assertEqual(services.to_utc(six_am, None, -105), datetime(2026, 12, 26, 13))
+
+    def test_heat_frames_cover_0_to_48_hours_from_departure(self):
+        times = [f"2026-12-{26 + h // 24:02d}T{h % 24:02d}:00" for h in range(96)]
+        wx = [{"time": times, "wind": [60 if h == 15 else 5 for h in range(96)], "rain": [0] * 96, "snow": [0] * 96}]
+        ranks = planner._heat_frames([(39.7, -105.0)], wx, datetime(2026, 12, 26, 13), 0)[0]["ranks"]
+        self.assertEqual(len(ranks), 49)
+        self.assertEqual([h for h, r in enumerate(ranks) if r], [2])

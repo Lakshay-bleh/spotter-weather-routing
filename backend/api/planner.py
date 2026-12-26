@@ -41,9 +41,10 @@ def _checkpoints(geometry, spacing_miles):
     return pts
 
 
-def plan(origin, dest, departure: datetime, load_lb: float, spacing_miles: float = 25.0):
-    """Full plan: 3 (or fewer) routes with weather-scored checkpoints and a
-    recommendation. One OSRM call and one batched weather call."""
+def plan(origin, dest, departure: datetime, load_lb: float, spacing_miles: float = 25.0, timezone=None):
+    """Full plan: 3 routes with weather-scored checkpoints, a recommendation and
+    the 0-48 h heatmap. One batched weather call. ETAs are shown in the origin's
+    local time and matched to the forecast in UTC."""
     raw = services.routes(origin, dest)
 
     # Build checkpoints for every route, collect all points, one weather call.
@@ -54,7 +55,8 @@ def plan(origin, dest, departure: datetime, load_lb: float, spacing_miles: float
         per_route_cps.append(cps)
         all_points.extend((lat, lng) for lat, lng, _ in cps)
 
-    weather = services.forecast_batch(all_points, departure, hours=72)
+    departure_utc = services.to_utc(departure, timezone, origin[1])
+    weather = services.forecast_batch(all_points, departure_utc, hours=72)
 
     results = []
     wi = 0
@@ -67,8 +69,9 @@ def plan(origin, dest, departure: datetime, load_lb: float, spacing_miles: float
         prev_miles = 0.0
         for (lat, lng, miles) in cps:
             wx = weather[wi]; wi += 1
-            eta = departure + timedelta(hours=miles / avg_speed if avg_speed else 0)
-            idx = services.nearest_hour_index(wx["time"], eta)
+            driving = timedelta(hours=miles / avg_speed if avg_speed else 0)
+            eta = departure + driving
+            idx = services.nearest_hour_index(wx["time"], departure_utc + driving)
             w = Weather(wind_mph=wx["wind"][idx] or 0.0,
                         rain_in_hr=wx["rain"][idx] or 0.0,
                         snow_in_hr=wx["snow"][idx] or 0.0)
@@ -90,6 +93,7 @@ def plan(origin, dest, departure: datetime, load_lb: float, spacing_miles: float
             "distance_miles": round(dist, 1),
             "duration_hours": round(rt["duration_hours"], 2),
             "geometry": rt["geometry"],
+            "via": rt.get("via"),
             "checkpoints": checkpoints,
             "summary": {
                 "severe_miles": round(miles_by_level["Severe"], 1),
@@ -104,7 +108,22 @@ def plan(origin, dest, departure: datetime, load_lb: float, spacing_miles: float
     recommended = _recommend(results)
     for i, r in enumerate(results):
         r["recommended"] = (i == recommended)
-    return {"routes": results, "recommended_index": recommended}
+    return {"routes": results, "recommended_index": recommended,
+            "heat": _heat_frames(all_points, weather, departure_utc, load_lb)}
+
+
+def _heat_frames(points, weather, start_utc, load_lb, hours=48):
+    """Risk rank (0-4) of every checkpoint for each hour 0-48, so the slider
+    redraws in the browser without another request."""
+    out = []
+    for (lat, lng), wx in zip(points, weather):
+        first = services.nearest_hour_index(wx["time"], start_utc)
+        ranks = []
+        for i in range(first, min(first + hours + 1, len(wx["time"]))):
+            w = Weather(wx["wind"][i] or 0.0, wx["rain"][i] or 0.0, wx["snow"][i] or 0.0)
+            ranks.append(RANK[checkpoint_risk(w, load_lb)[0]])
+        out.append({"lat": round(lat, 4), "lng": round(lng, 4), "ranks": ranks})
+    return out
 
 
 def _recommend(routes) -> int:
@@ -117,18 +136,18 @@ def _recommend(routes) -> int:
     return min(enumerate(routes), key=key)[0]
 
 
-def heatmap(origin, dest, departure: datetime, hour_offset: int, spacing_miles: float = 15.0):
+def heatmap(origin, dest, departure: datetime, hour_offset: int, spacing_miles: float = 15.0, timezone=None):
     """Corridor weather for the 0-48h slider: sample the best-looking route at a
     fixed future hour (not ETA) and return points with wind/precip + risk so the
     UI can draw a heatmap for any forecast hour."""
     raw = services.routes(origin, dest)
     geom = raw[0]["geometry"]
     cps = _checkpoints(geom, spacing_miles)
-    weather = services.forecast_batch([(lat, lng) for lat, lng, _ in cps], departure, hours=72)
+    weather = services.forecast_batch([(lat, lng) for lat, lng, _ in cps], services.to_utc(departure, timezone, origin[1]), hours=72)
     when = departure + timedelta(hours=hour_offset)
     points = []
     for (lat, lng, miles), wx in zip(cps, weather):
-        idx = services.nearest_hour_index(wx["time"], when)
+        idx = services.nearest_hour_index(wx["time"], services.to_utc(when, timezone, origin[1]))
         w = Weather(wx["wind"][idx] or 0.0, wx["rain"][idx] or 0.0, wx["snow"][idx] or 0.0)
         level, _ = checkpoint_risk(w, 0)
         points.append({
